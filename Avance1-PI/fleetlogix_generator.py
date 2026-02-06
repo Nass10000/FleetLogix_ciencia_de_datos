@@ -101,9 +101,9 @@ CITIES = list(CITY_DISTANCES.keys())
 # ─────────────────────────────────────────────────────────────────────────────
 VEHICLE_TYPES = {
     'Camión Grande': {
-        'capacity_range': (8000, 12000),    # Capacidad en kg
-        'km_per_liter': 3.5,                # Rendimiento de combustible
-        'count': 60                          # Cantidad en la flota
+        'capacity_range': (8000, 12000),
+        'km_per_liter': 3.5,
+        'count': 60
     },
     'Camión Mediano': {
         'capacity_range': (4000, 8000),
@@ -116,7 +116,7 @@ VEHICLE_TYPES = {
         'count': 50
     },
     'Motocicleta': {
-        'capacity_range': (50, 150),
+        'capacity_range': (50, 100),
         'km_per_liter': 25.0,
         'count': 20
     }
@@ -224,38 +224,41 @@ def verify_tables():
 
 def truncate_tables():
     """
-    Limpia todas las tablas en orden correcto respetando foreign keys
-    Orden: deliveries → maintenance → trips → routes → drivers → vehicles
+    Limpia todas las tablas usando TRUNCATE CASCADE (maneja FKs automáticamente)
     """
-    tables_order = ['deliveries', 'maintenance', 'trips', 'routes', 'drivers', 'vehicles']
-    
     print("\n🗑️  Limpiando tablas existentes...")
     
     try:
         conn = get_connection()
         cursor = conn.cursor()
         
-        # Verificar si hay datos antes de limpiar
-        cursor.execute("SELECT COUNT(*) FROM deliveries")
-        total_records = cursor.fetchone()[0]
+        # Verificar si hay datos en vehicles (tabla principal)
+        cursor.execute("SELECT COUNT(*) FROM vehicles")
+        vehicles_count = cursor.fetchone()[0]
         
-        if total_records == 0:
+        if vehicles_count == 0:
             print("   ℹ️  Las tablas ya están vacías, omitiendo limpieza...")
             cursor.close()
             conn.close()
             return
         
-        print(f"   Registros actuales: {total_records:,} en deliveries")
+        print(f"   Registros encontrados: {vehicles_count:,} vehículos")
+        print("   Limpiando TODAS las tablas...")
         
-        # Usar TRUNCATE CASCADE desde la tabla padre más alta para máxima velocidad
-        cursor.execute("TRUNCATE TABLE vehicles RESTART IDENTITY CASCADE")
-        print(f"   ✓ Todas las tablas limpiadas con CASCADE")
+        # TRUNCATE con CASCADE para manejar foreign keys automáticamente
+        cursor.execute("""
+            TRUNCATE TABLE vehicles, drivers, routes, trips, deliveries, maintenance 
+            RESTART IDENTITY CASCADE
+        """)
         
         conn.commit()
+        
+        print(f"   ✓ Todas las tablas limpiadas exitosamente")
+        
         cursor.close()
         conn.close()
         
-        print("✓ Todas las tablas han sido limpiadas correctamente\n")
+        print("✓ Limpieza completada\n")
         
     except Exception as e:
         print(f"❌ ERROR al limpiar tablas: {e}")
@@ -406,14 +409,22 @@ def generate_drivers():
         # Número de licencia único con 9 dígitos
         license_number = f"LIC-{np.random.randint(100000000, 999999999)}"
         
-        # Fecha de expiración de licencia (2027-2030, siempre válida)
-        license_expiry = fake.date_between(start_date='+1y', end_date='+4y')
+        # Fecha de contratación entre 2020 y 2025 (generar PRIMERO)
+        hire_date = fake.date_between(start_date='-6y', end_date='-1m')
+        
+        # Fecha de expiración de licencia: algunas expiradas, mayoría vigentes
+        # Rango: desde hace 1 mes hasta +3 años, pero respetando hire_date
+        from datetime import datetime, timedelta
+        
+        # Calcular fecha mínima (la más reciente entre hire_date y hace 1 mes)
+        one_month_ago = datetime.now().date() - timedelta(days=30)
+        min_expiry_date = max(hire_date, one_month_ago)
+        
+        # Generar fecha de expiración entre min_expiry_date y +3 años
+        license_expiry = fake.date_between(start_date=min_expiry_date, end_date='+3y')
         
         # Teléfono dominicano (formato: +1-809-XXX-XXXX)
         phone = f"+1-809-{np.random.randint(200, 999)}-{np.random.randint(1000, 9999)}"
-        
-        # Fecha de contratación entre 2020 y 2025
-        hire_date = fake.date_between(start_date='-6y', end_date='-1m')
         
         # Estado: 92% activo, 5% inactivo, 3% en licencia
         status = np.random.choice(
@@ -434,7 +445,7 @@ def generate_drivers():
     
     df = pd.DataFrame(drivers_data)
     print(f"   ✓ {len(df)} conductores generados")
-    print(f"   Todos con licencias válidas hasta 2027-2030")
+    print(f"   Licencias: algunas expiradas, mayoría válidas hasta 2029")
     
     return df
 
